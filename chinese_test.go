@@ -19,6 +19,9 @@ func TestLoadChineseTraining(t *testing.T) {
 	if len(s.AbbrevTypes) == 0 {
 		t.Error("AbbrevTypes should not be empty")
 	}
+	if len(s.Collocations) == 0 {
+		t.Error("Collocations should not be empty")
+	}
 	if len(s.SentStarters) == 0 {
 		t.Error("SentStarters should not be empty")
 	}
