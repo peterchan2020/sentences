@@ -2,7 +2,12 @@ package sentences
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func TestLoadChineseTraining(t *testing.T) {
@@ -99,6 +104,151 @@ func TestConsecutiveCJKPunctuation(t *testing.T) {
 				for i, s := range sents {
 					t.Logf("  sentence[%d]: %q", i, s.Text)
 				}
+			}
+		})
+	}
+}
+
+func mustRead(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func TestFudanCorpusTokenization(t *testing.T) {
+	fudanPath := os.Getenv("FUDAN_CORPUS")
+	if fudanPath == "" {
+		fudanPath = `G:\复旦中文文本分类语料库\train`
+	}
+
+	if _, err := os.Stat(fudanPath); os.IsNotExist(err) {
+		t.Skipf("Fudan corpus not found at %s, set FUDAN_CORPUS env var", fudanPath)
+	}
+
+	s, err := LoadChineseTraining(mustRead("data/chinese.json"))
+	if err != nil {
+		t.Fatalf("failed to load Chinese training data: %v", err)
+	}
+	tokenizer := NewSentenceTokenizer(s)
+
+	categories := []string{"C11-Space", "C3-Art", "C38-Politics", "C7-History"}
+	filesPerCategory := 5
+
+	for _, cat := range categories {
+		catDir := filepath.Join(fudanPath, cat)
+		entries, err := os.ReadDir(catDir)
+		if err != nil {
+			t.Logf("skipping category %s: %v", cat, err)
+			continue
+		}
+
+		count := 0
+		for _, entry := range entries {
+			if count >= filesPerCategory {
+				break
+			}
+			if entry.IsDir() {
+				continue
+			}
+
+			fpath := filepath.Join(catDir, entry.Name())
+			raw, err := os.ReadFile(fpath)
+			if err != nil {
+				continue
+			}
+
+			// Convert GBK to UTF-8
+			var content string
+			if utf8.Valid(raw) {
+				content = string(raw)
+			} else {
+				decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw)
+				if err != nil {
+					t.Logf("GBK decode failed for %s: %v", entry.Name(), err)
+					continue
+				}
+				content = string(decoded)
+			}
+
+			t.Run(cat+"/"+entry.Name(), func(t *testing.T) {
+				sents := tokenizer.Tokenize(content)
+				if len(sents) == 0 {
+					t.Errorf("expected at least 1 sentence, got 0")
+				}
+				for i, sent := range sents {
+					if sent.Text == "" {
+						t.Errorf("sentence[%d] is empty", i)
+					}
+				}
+				charCount := len(content)
+				maxReasonable := charCount / 5
+				if len(sents) > maxReasonable {
+					t.Errorf("too many sentences (%d) for %d chars - likely over-tokenizing",
+						len(sents), charCount)
+				}
+			})
+
+			count++
+		}
+	}
+}
+
+func TestConsecutiveCJKPunctuationInCorpus(t *testing.T) {
+	fudanPath := os.Getenv("FUDAN_CORPUS")
+	if fudanPath == "" {
+		fudanPath = `G:\复旦中文文本分类语料库\train`
+	}
+
+	if _, err := os.Stat(fudanPath); os.IsNotExist(err) {
+		t.Skipf("Fudan corpus not found at %s", fudanPath)
+	}
+
+	s, err := LoadChineseTraining(mustRead("data/chinese.json"))
+	if err != nil {
+		t.Fatalf("failed to load Chinese training data: %v", err)
+	}
+	tokenizer := NewSentenceTokenizer(s)
+
+	testFiles := []string{
+		"C3-Art/C3-Art0010.txt",
+		"C3-Art/C3-Art1034.txt",
+		"C7-History/C7-History028.txt",
+		"C38-Politics/C38-Politics0011.txt",
+	}
+
+	for _, tf := range testFiles {
+		fpath := filepath.Join(fudanPath, tf)
+		raw, err := os.ReadFile(fpath)
+		if err != nil {
+			t.Logf("skipping %s: %v", tf, err)
+			continue
+		}
+
+		var content string
+		if utf8.Valid(raw) {
+			content = string(raw)
+		} else {
+			decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw)
+			if err != nil {
+				t.Logf("GBK decode failed for %s: %v", tf, err)
+				continue
+			}
+			content = string(decoded)
+		}
+
+		t.Run(tf, func(t *testing.T) {
+			sents := tokenizer.Tokenize(content)
+			qCount := strings.Count(content, "？")
+			eCount := strings.Count(content, "！")
+			totalPunct := qCount + eCount
+			periodCount := strings.Count(content, "。")
+			maxSentences := totalPunct + periodCount + 1
+
+			if len(sents) > maxSentences {
+				t.Errorf("sentence count %d exceeds max expected %d (？=%d, ！=%d, 。=%d)",
+					len(sents), maxSentences, qCount, eCount, periodCount)
 			}
 		})
 	}
