@@ -178,14 +178,12 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 			}
 		}
 
-		// Count leading CJK sentence-ending punctuation
-		// When we see "？！" or "！！", the extra punct belongs to the first sentence
-		cjkPunctCount := 0
+		// Count leading CJK sentence-ending punctuation.
+		// When we see "？！" or "！！", the extra punct belongs to the first sentence.
 		cjkPunctBytes := 0
 		remainingStr := remaining
 		for _, r := range remainingStr {
 			if isCJKSentEndPunct(r) {
-				cjkPunctCount++
 				_, sz := utf8.DecodeRuneInString(remainingStr[cjkPunctBytes:])
 				cjkPunctBytes += sz
 			} else {
@@ -204,18 +202,16 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 				jNext := sents[j+1]
 				jRemaining := text[jNext.Start:jNext.End]
 				// Check if jRemaining starts with CJK punctuation
-				cjkPunct := 0
 				cjkBytes := 0
 				for _, r := range jRemaining {
 					if isCJKSentEndPunct(r) {
-						cjkPunct++
 						_, sz := utf8.DecodeRuneInString(jRemaining[cjkBytes:])
 						cjkBytes += sz
 					} else {
 						break
 					}
 				}
-				if cjkPunct == 0 {
+				if cjkBytes == 0 {
 					break
 				}
 				absorbBytes += cjkBytes
@@ -265,7 +261,7 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 }
 
 // isCJKSentEndPunct returns true if r is a sentence-ending punctuation
-// used in CJK text (Chinese, Japanese, Korean).
+// commonly used in Chinese and Japanese text.
 func isCJKSentEndPunct(r rune) bool {
 	switch r {
 	case '。', '？', '！':
