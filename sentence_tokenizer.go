@@ -2,6 +2,7 @@ package sentences
 
 import (
 	"fmt"
+	"unicode/utf8"
 )
 
 // SentenceTokenizer interface is used by the Tokenize function, can be extended to correct sentence
@@ -167,6 +168,7 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 		next := sents[i+1]
 		remaining := text[next.Start:next.End]
 
+		// Count leading ASCII closing chars (existing behavior)
 		closingCount := 0
 		for _, r := range remaining {
 			if r == '"' || r == '\'' || r == ')' || r == ']' || r == '}' {
@@ -176,40 +178,98 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 			}
 		}
 
-		// skip whitespace after closing chars
-		wsLen := 0
-		for j := closingCount; j < len(remaining); j++ {
-			if remaining[j] == ' ' || remaining[j] == '\t' || remaining[j] == '\n' || remaining[j] == '\r' {
-				wsLen++
+		// Count leading CJK sentence-ending punctuation
+		// When we see "？！" or "！！", the extra punct belongs to the first sentence
+		cjkPunctCount := 0
+		cjkPunctBytes := 0
+		remainingStr := remaining
+		for _, r := range remainingStr {
+			if isCJKSentEndPunct(r) {
+				cjkPunctCount++
+				_, sz := utf8.DecodeRuneInString(remainingStr[cjkPunctBytes:])
+				cjkPunctBytes += sz
 			} else {
 				break
 			}
 		}
 
-		if closingCount > 0 {
-			newEnd := next.Start + closingCount
+		// Total bytes to absorb from the immediate next sentence
+		absorbBytes := closingCount + cjkPunctBytes
+
+		if absorbBytes > 0 {
+			// Check if the remainder is fully consumed (all CJK punctuation)
+			// If so, keep absorbing consecutive CJK punctuation sentences
+			j := i + 1
+			for absorbBytes == len(text[sents[j].Start:sents[j].End]) && j+1 < len(sents) {
+				jNext := sents[j+1]
+				jRemaining := text[jNext.Start:jNext.End]
+				// Check if jRemaining starts with CJK punctuation
+				cjkPunct := 0
+				cjkBytes := 0
+				for _, r := range jRemaining {
+					if isCJKSentEndPunct(r) {
+						cjkPunct++
+						_, sz := utf8.DecodeRuneInString(jRemaining[cjkBytes:])
+						cjkBytes += sz
+					} else {
+						break
+					}
+				}
+				if cjkPunct == 0 {
+					break
+				}
+				absorbBytes += cjkBytes
+				j++
+			}
+
+			i++
+			newEnd := sents[i].Start + absorbBytes
+
 			result = append(result, &Sentence{
 				Start: current.Start,
 				End:   newEnd,
 				Text:  text[current.Start:newEnd],
 			})
-			i++
-			skip := closingCount + wsLen
-			if skip < len(remaining) {
+
+			// Skip absorbed chars + whitespace
+			skip := absorbBytes
+			remainingFull := text[sents[i].Start:sents[i].End]
+			for skip < len(remainingFull) {
+				r := remainingFull[skip]
+				if r != ' ' && r != '\t' && r != '\n' && r != '\r' {
+					break
+				}
+				skip++
+			}
+
+			if skip < len(remainingFull) {
 				result = append(result, &Sentence{
-					Start: next.Start + skip,
-					End:   next.End,
-					Text:  text[next.Start+skip : next.End],
+					Start: sents[i].Start + skip,
+					End:   sents[i].End,
+					Text:  text[sents[i].Start+skip : sents[i].End],
 				})
 			}
+
+			// Skip all absorbed punctuation sentences
+			i = j
 		} else {
 			result = append(result, current)
 		}
 	}
 
-	if len(result) < len(sents) {
+	if len(result) < len(sents) && len(result) > 0 && result[len(result)-1].End < len(text) {
 		result = append(result, sents[len(sents)-1])
 	}
 
 	return result
+}
+
+// isCJKSentEndPunct returns true if r is a sentence-ending punctuation
+// used in CJK text (Chinese, Japanese, Korean).
+func isCJKSentEndPunct(r rune) bool {
+	switch r {
+	case '。', '？', '！':
+		return true
+	}
+	return false
 }
