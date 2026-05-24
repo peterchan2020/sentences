@@ -1,6 +1,9 @@
 package sentences
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // SetString is an  implementation of a set of strings
 // probably not the best way to do this but oh well.
@@ -57,6 +60,40 @@ func LoadTraining(data []byte) (*Storage, error) {
 	}
 
 	return &storage, nil
+}
+
+// chineseJSON represents the structure of data/chinese.json
+type chineseJSON struct {
+	AbbrevTypes      []string   `json:"abbrev_types"`
+	Collocations     [][]string `json:"collocations"`
+	SentStarters     []string   `json:"top_sent_starters_from_corpus"`
+	OrthoContextSize int        `json:"ortho_context_size"`
+}
+
+// LoadChineseTraining converts the WuDaoCorpus-trained JSON format into Storage.
+func LoadChineseTraining(data []byte) (*Storage, error) {
+	var cj chineseJSON
+	if err := json.Unmarshal(data, &cj); err != nil {
+		return nil, fmt.Errorf("failed to parse chinese.json: %w", err)
+	}
+
+	s := NewStorage()
+
+	for _, abbr := range cj.AbbrevTypes {
+		s.AbbrevTypes.Add(abbr)
+	}
+
+	for _, pair := range cj.Collocations {
+		if len(pair) == 2 {
+			s.Collocations.Add(pair[0] + "," + pair[1])
+		}
+	}
+
+	for _, starter := range cj.SentStarters {
+		s.SentStarters.Add(starter)
+	}
+
+	return s, nil
 }
 
 // NewStorage creates the default storage container
