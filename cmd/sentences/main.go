@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/neurosnap/sentences"
 	"github.com/neurosnap/sentences/english"
 )
 
@@ -17,7 +19,34 @@ var VERSION string
 // COMMITHASH is the git commit hash value
 var COMMITHASH string
 
-func run(fname string, delim string, debug bool) {
+func getTokenizer(lang string) (*sentences.DefaultSentenceTokenizer, error) {
+	switch lang {
+	case "chinese":
+		paths := []string{
+			"data/chinese.json",
+			filepath.Join(os.Getenv("SENTENCES_DATA"), "chinese.json"),
+		}
+		for _, p := range paths {
+			if p == "" {
+				continue
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			s, err := sentences.LoadChineseTraining(data)
+			if err != nil {
+				continue
+			}
+			return sentences.NewSentenceTokenizer(s), nil
+		}
+		return nil, fmt.Errorf("chinese.json not found in any of: %v", paths)
+	default:
+		return english.NewSentenceTokenizer(nil)
+	}
+}
+
+func run(fname string, delim string, lang string, debug bool) {
 	if debug {
 		fmt.Printf("file [%s], delim [%s]\n", fname, delim)
 	}
@@ -47,7 +76,7 @@ func run(fname string, delim string, debug bool) {
 		}
 	}
 
-	tokenizer, err := english.NewSentenceTokenizer(nil)
+	tokenizer, err := getTokenizer(lang)
 	if err != nil {
 		panic(err)
 	}
@@ -89,6 +118,10 @@ func main() {
 	debugStr := "Debug mode"
 	flag.BoolVar(&debug, "debug", false, debugStr)
 
+	var lang string
+	langStr := "Language for tokenization (english, chinese)"
+	flag.StringVar(&lang, "lang", "english", langStr)
+
 	flag.Parse()
 
 	if ver {
@@ -97,5 +130,5 @@ func main() {
 		return
 	}
 
-	run(fname, delim, debug)
+	run(fname, delim, lang, debug)
 }
