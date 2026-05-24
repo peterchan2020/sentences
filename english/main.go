@@ -57,10 +57,11 @@ func NewSentenceTokenizer(s *sentences.Storage) (*sentences.DefaultSentenceToken
 	annotations = append(annotations, multiPunct)
 
 	tokenizer := &sentences.DefaultSentenceTokenizer{
-		Storage:       training,
-		PunctStrings:  lang,
-		WordTokenizer: word,
-		Annotations:   annotations,
+		Storage:           training,
+		PunctStrings:      lang,
+		WordTokenizer:     word,
+		Annotations:       annotations,
+		RealignBoundaries: true,
 	}
 
 	return tokenizer, nil

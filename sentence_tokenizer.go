@@ -1,6 +1,8 @@
 package sentences
 
-import "fmt"
+import (
+	"fmt"
+)
 
 // SentenceTokenizer interface is used by the Tokenize function, can be extended to correct sentence
 // boundaries that punkt misses.
@@ -16,7 +18,8 @@ type DefaultSentenceTokenizer struct {
 	*Storage
 	WordTokenizer
 	PunctStrings
-	Annotations []AnnotateTokens
+	Annotations       []AnnotateTokens
+	RealignBoundaries bool
 }
 
 // NewSentenceTokenizer are the sane defaults for the sentence tokenizer
@@ -27,10 +30,11 @@ func NewSentenceTokenizer(s *Storage) *DefaultSentenceTokenizer {
 	annotations := NewAnnotations(s, lang, word)
 
 	tokenizer := &DefaultSentenceTokenizer{
-		Storage:       s,
-		PunctStrings:  lang,
-		WordTokenizer: word,
-		Annotations:   annotations,
+		Storage:           s,
+		PunctStrings:      lang,
+		WordTokenizer:     word,
+		Annotations:       annotations,
+		RealignBoundaries: true,
 	}
 
 	return tokenizer
@@ -42,10 +46,11 @@ func NewTokenizer(s *Storage, word WordTokenizer, lang PunctStrings) *DefaultSen
 	annotations := NewAnnotations(s, lang, word)
 
 	tokenizer := &DefaultSentenceTokenizer{
-		Storage:       s,
-		PunctStrings:  lang,
-		WordTokenizer: word,
-		Annotations:   annotations,
+		Storage:           s,
+		PunctStrings:      lang,
+		WordTokenizer:     word,
+		Annotations:       annotations,
+		RealignBoundaries: true,
 	}
 
 	return tokenizer
@@ -139,5 +144,72 @@ func (s *DefaultSentenceTokenizer) Tokenize(text string) []*Sentence {
 		sentences = append(sentences, sentence)
 	}
 
+	if s.RealignBoundaries {
+		sentences = s.realignBoundaries(text, sentences)
+	}
+
 	return sentences
+}
+
+func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sentence) []*Sentence {
+	if len(sents) < 2 {
+		return sents
+	}
+
+	result := make([]*Sentence, 0, len(sents))
+	for i := 0; i < len(sents); i++ {
+		current := sents[i]
+		if i+1 >= len(sents) {
+			result = append(result, current)
+			continue
+		}
+
+		next := sents[i+1]
+		remaining := text[next.Start:next.End]
+
+		closingCount := 0
+		for _, r := range remaining {
+			if r == '"' || r == '\'' || r == ')' || r == ']' || r == '}' {
+				closingCount++
+			} else {
+				break
+			}
+		}
+
+		// skip whitespace after closing chars
+		wsLen := 0
+		for j := closingCount; j < len(remaining); j++ {
+			if remaining[j] == ' ' || remaining[j] == '\t' || remaining[j] == '\n' || remaining[j] == '\r' {
+				wsLen++
+			} else {
+				break
+			}
+		}
+
+		if closingCount > 0 {
+			newEnd := next.Start + closingCount
+			result = append(result, &Sentence{
+				Start: current.Start,
+				End:   newEnd,
+				Text:  text[current.Start:newEnd],
+			})
+			i++
+			skip := closingCount + wsLen
+			if skip < len(remaining) {
+				result = append(result, &Sentence{
+					Start: next.Start + skip,
+					End:   next.End,
+					Text:  text[next.Start+skip : next.End],
+				})
+			}
+		} else {
+			result = append(result, current)
+		}
+	}
+
+	if len(result) < len(sents) {
+		result = append(result, sents[len(sents)-1])
+	}
+
+	return result
 }
