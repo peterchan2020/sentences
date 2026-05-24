@@ -253,3 +253,89 @@ func TestConsecutiveCJKPunctuationInCorpus(t *testing.T) {
 		})
 	}
 }
+
+func TestChineseClosingPunctuation(t *testing.T) {
+	s := NewStorage()
+	s.SentStarters.Add("他")
+	s.SentStarters.Add("这")
+	s.SentStarters.Add("我")
+	s.SentStarters.Add("然")
+
+	tokenizer := NewSentenceTokenizer(s)
+
+	tests := []struct {
+		name     string
+		input    string
+		expected []string // expected sentence texts
+	}{
+		{
+			name:  "closing quote after period",
+			input: `他说："这是第一句。"然后继续说。`,
+			expected: []string{
+				`他说："这是第一句。"`,
+				`然后继续说。`,
+			},
+		},
+		{
+			name:  "closing quote after question mark",
+			input: `他问："你好吗？"然后走了。`,
+			expected: []string{
+				`他问："你好吗？"`,
+				`然后走了。`,
+			},
+		},
+		{
+			name:  "closing parenthesis after exclamation",
+			input: `他大喊（太棒了！）然后坐下。`,
+			expected: []string{
+				`他大喊（太棒了！）`,
+				`然后坐下。`,
+			},
+		},
+		{
+			name:  "full example with all three",
+			input: `他说："这是第一句。"然后继续说："这是第二句？"最后补充（这是第三句！）结束。`,
+			expected: []string{
+				`他说："这是第一句。"`,
+				`然后继续说："这是第二句？"`,
+				`最后补充（这是第三句！）`,
+				`结束。`,
+			},
+		},
+		{
+			name:  "closing single quote",
+			input: `他说：'这是真的。'我们都信了。`,
+			expected: []string{
+				`他说：'这是真的。'`,
+				`我们都信了。`,
+			},
+		},
+		{
+			name:  "closing curly quote after period",
+			input: `他说："结束了。"大家都松了口气。`,
+			expected: []string{
+				`他说："结束了。"`,
+				`大家都松了口气。`,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sents := tokenizer.Tokenize(tc.input)
+			if len(sents) != len(tc.expected) {
+				t.Errorf("input: %q\n got %d sentences, want %d", tc.input, len(sents), len(tc.expected))
+				for i, s := range sents {
+					t.Logf("  sentence[%d]: %q", i, s.Text)
+				}
+				return
+			}
+			for i, want := range tc.expected {
+				got := sents[i].Text
+				if got != want {
+					t.Errorf("sentence[%d]:\n  got:  %q\n  want: %q", i, got, want)
+				}
+			}
+		})
+	}
+}

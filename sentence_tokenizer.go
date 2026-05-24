@@ -160,6 +160,20 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 	result := make([]*Sentence, 0, len(sents))
 	for i := 0; i < len(sents); i++ {
 		current := sents[i]
+
+		// Backward absorption: if current sentence starts with closing chars,
+		// absorb them into the last sentence in result.
+		if len(result) > 0 {
+			currentText := text[current.Start:current.End]
+			leadClosing := countLeadingClosingBytes(currentText)
+			if leadClosing > 0 {
+				prev := result[len(result)-1]
+				prev.End = current.Start + leadClosing
+				prev.Text = text[prev.Start:prev.End]
+				current.Start = current.Start + leadClosing
+			}
+		}
+
 		if i+1 >= len(sents) {
 			result = append(result, current)
 			continue
@@ -168,53 +182,22 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 		next := sents[i+1]
 		remaining := text[next.Start:next.End]
 
-		// Count leading ASCII closing chars (existing behavior)
-		closingCount := 0
-		for _, r := range remaining {
-			if r == '"' || r == '\'' || r == ')' || r == ']' || r == '}' {
-				closingCount++
-			} else {
-				break
-			}
-		}
-
-		// Count leading CJK sentence-ending punctuation.
-		// When we see "？！" or "！！", the extra punct belongs to the first sentence.
-		cjkPunctBytes := 0
-		remainingStr := remaining
-		for _, r := range remainingStr {
-			if isCJKSentEndPunct(r) {
-				_, sz := utf8.DecodeRuneInString(remainingStr[cjkPunctBytes:])
-				cjkPunctBytes += sz
-			} else {
-				break
-			}
-		}
-
-		// Total bytes to absorb from the immediate next sentence
-		absorbBytes := closingCount + cjkPunctBytes
+		// Forward absorption: absorb leading closing chars + CJK punctuation
+		// from the next sentence into the current sentence.
+		absorbBytes := countForwardAbsorbBytes(remaining)
 
 		if absorbBytes > 0 {
 			// Check if the remainder is fully consumed (all CJK punctuation)
 			// If so, keep absorbing consecutive CJK punctuation sentences
 			j := i + 1
 			for absorbBytes == len(text[sents[j].Start:sents[j].End]) && j+1 < len(sents) {
-				jNext := sents[j+1]
-				jRemaining := text[jNext.Start:jNext.End]
-				// Check if jRemaining starts with CJK punctuation
-				cjkBytes := 0
-				for _, r := range jRemaining {
-					if isCJKSentEndPunct(r) {
-						_, sz := utf8.DecodeRuneInString(jRemaining[cjkBytes:])
-						cjkBytes += sz
-					} else {
-						break
-					}
-				}
+				jRemaining := text[sents[j+1].Start:sents[j+1].End]
+				cjkBytes := countCJKSentEndBytes(jRemaining)
+				cjkClosing := countCJKClosingBytes(jRemaining[cjkBytes:])
 				if cjkBytes == 0 {
 					break
 				}
-				absorbBytes += cjkBytes
+				absorbBytes += cjkBytes + cjkClosing
 				j++
 			}
 
@@ -260,11 +243,86 @@ func (s *DefaultSentenceTokenizer) realignBoundaries(text string, sents []*Sente
 	return result
 }
 
+// countLeadingClosingBytes counts leading ASCII closing chars and CJK closing punctuation.
+func countLeadingClosingBytes(s string) int {
+	count := 0
+	for _, r := range s {
+		if r == '"' || r == '\'' || r == ')' || r == ']' || r == '}' || isCJKClosingPunct(r) {
+			_, sz := utf8.DecodeRuneInString(s[count:])
+			count += sz
+		} else {
+			break
+		}
+	}
+	return count
+}
+
+// countForwardAbsorbBytes counts all bytes at the start of s that should be
+// absorbed into the previous sentence: ASCII closing chars, CJK sentence-ending
+// punctuation, and CJK closing punctuation after CJK punctuation.
+func countForwardAbsorbBytes(s string) int {
+	// Count leading ASCII closing chars
+	count := 0
+	for _, r := range s {
+		if r == '"' || r == '\'' || r == ')' || r == ']' || r == '}' {
+			count++
+		} else {
+			break
+		}
+	}
+
+	// Count leading CJK sentence-ending punctuation
+	cjkBytes := countCJKSentEndBytes(s)
+
+	// Count CJK closing punctuation after CJK punctuation
+	closingBytes := countCJKClosingBytes(s[cjkBytes:])
+
+	return count + cjkBytes + closingBytes
+}
+
+// countCJKSentEndBytes counts leading CJK sentence-ending punctuation bytes.
+func countCJKSentEndBytes(s string) int {
+	count := 0
+	for _, r := range s {
+		if isCJKSentEndPunct(r) {
+			_, sz := utf8.DecodeRuneInString(s[count:])
+			count += sz
+		} else {
+			break
+		}
+	}
+	return count
+}
+
+// countCJKClosingBytes counts leading CJK closing punctuation bytes.
+func countCJKClosingBytes(s string) int {
+	count := 0
+	for _, r := range s {
+		if isCJKClosingPunct(r) {
+			_, sz := utf8.DecodeRuneInString(s[count:])
+			count += sz
+		} else {
+			break
+		}
+	}
+	return count
+}
+
 // isCJKSentEndPunct returns true if r is a sentence-ending punctuation
 // commonly used in Chinese and Japanese text.
 func isCJKSentEndPunct(r rune) bool {
 	switch r {
 	case '。', '？', '！':
+		return true
+	}
+	return false
+}
+
+// isCJKClosingPunct returns true if r is a closing quote or parenthesis
+// commonly used in CJK text that should be absorbed into the preceding sentence.
+func isCJKClosingPunct(r rune) bool {
+	switch r {
+	case '“', '”', '‘', '’', '）', '】', '》', '〉', '»':
 		return true
 	}
 	return false
